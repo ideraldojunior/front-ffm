@@ -1,13 +1,18 @@
+import axios, { AxiosError } from 'axios';
+
 /**
- * Cliente de API para comunicação com o backend Spring Boot.
+ * Cliente de API para comunicação com o backend Spring Boot, usando Axios.
  *
  * ⚠️ AJUSTE AQUI:
  * - Troque BASE_URL pelo endereço real do seu backend (IP da máquina na rede
- *   local, já que o emulador/celular não enxerga "localhost" do seu PC).
+ *   local, já que o emulador/celular/Expo Web não enxerga "localhost" do
+ *   backend se ele rodar em outra máquina/processo).
  *   Ex: 'http://192.168.0.10:8080/api'
  * - Se os nomes dos campos que o backend devolve forem diferentes dos usados
  *   aqui (nome, email, avaliacao, especializacoes, fotoUrl), ajuste a
  *   interface `Prestador` e os pontos onde ela é usada nas telas.
+ * - Lembre-se de habilitar CORS no Spring Boot (@CrossOrigin ou uma
+ *   configuração global), senão o navegador vai bloquear as requisições.
  */
 
 export const BASE_URL = 'http://192.168.0.10:8080/api';
@@ -15,11 +20,27 @@ export const BASE_URL = 'http://192.168.0.10:8080/api';
 /**
  * 🧪 MODO MOCK
  * Deixe true para testar a busca/filtro/navegação sem precisar do backend
- * rodando. Quando o Spring Boot estiver pronto, é só mudar para false.
+ * rodando. Agora que a integração real está pronta, o padrão é false —
+ * mude para true de novo se precisar simular o banco em algum momento.
  */
-export const USE_MOCK = true;
+export const USE_MOCK = false;
 
 const MOCK_DELAY_MS = 500; // simula latência de rede
+
+export interface Prestador {
+  id: number | string;
+  nome: string;
+  email: string;
+  avaliacao: number; // ex: 4.5
+  especializacoes: string[];
+  fotoUrl?: string; // URL da foto de perfil (se não vier, usamos um placeholder)
+}
+
+export interface EnvioServicoPayload {
+  prestadorId: number | string;
+  descricao: string;
+  valor: number;
+}
 
 const MOCK_PRESTADORES: Prestador[] = [
   {
@@ -68,19 +89,39 @@ function simularDelay<T>(valor: T): Promise<T> {
   return new Promise((resolve) => setTimeout(() => resolve(valor), MOCK_DELAY_MS));
 }
 
-export interface Prestador {
-  id: number | string;
-  nome: string;
-  email: string;
-  avaliacao: number; // ex: 4.5
-  especializacoes: string[];
-  fotoUrl?: string; // URL da foto de perfil (se não vier, usamos um placeholder)
-}
+// Instância do Axios já configurada com a URL base do backend.
+const api = axios.create({
+  baseURL: BASE_URL,
+  timeout: 10000,
+  headers: {
+    'Content-Type': 'application/json',
+  },
+});
 
-export interface EnvioServicoPayload {
-  prestadorId: number | string;
-  descricao: string;
-  valor: number;
+/**
+ * Traduz um erro do Axios para uma mensagem mais legível, mantendo o erro
+ * original no console para debug.
+ */
+function tratarErroAxios(erro: unknown, mensagemPadrao: string): Error {
+  if (axios.isAxiosError(erro)) {
+    const axiosError = erro as AxiosError;
+
+    if (axiosError.response) {
+      // O backend respondeu, mas com status de erro (400, 404, 500...).
+      console.log('Erro de resposta da API:', axiosError.response.status, axiosError.response.data);
+      return new Error(`${mensagemPadrao} (status ${axiosError.response.status})`);
+    }
+
+    if (axiosError.request) {
+      // A requisição foi feita mas não teve resposta (backend fora do ar,
+      // IP errado, CORS bloqueando, sem internet...).
+      console.log('Sem resposta do backend:', axiosError.message);
+      return new Error(`${mensagemPadrao}: não foi possível conectar ao servidor.`);
+    }
+  }
+
+  console.log('Erro inesperado:', erro);
+  return new Error(mensagemPadrao);
 }
 
 /**
@@ -101,14 +142,14 @@ export async function buscarPrestadores(especializacao: string): Promise<Prestad
     return simularDelay(filtrados);
   }
 
-  const url = `${BASE_URL}/prestadores?especializacao=${encodeURIComponent(especializacao)}`;
-  const response = await fetch(url);
-
-  if (!response.ok) {
-    throw new Error(`Erro ao buscar prestadores (status ${response.status})`);
+  try {
+    const response = await api.get<Prestador[]>('/prestadores', {
+      params: { especializacao },
+    });
+    return response.data;
+  } catch (erro) {
+    throw tratarErroAxios(erro, 'Erro ao buscar prestadores');
   }
-
-  return response.json();
 }
 
 /**
@@ -125,14 +166,12 @@ export async function buscarPrestadorPorId(id: string | number): Promise<Prestad
     return simularDelay(encontrado);
   }
 
-  const url = `${BASE_URL}/prestadores/${id}`;
-  const response = await fetch(url);
-
-  if (!response.ok) {
-    throw new Error(`Erro ao buscar prestador (status ${response.status})`);
+  try {
+    const response = await api.get<Prestador>(`/prestadores/${id}`);
+    return response.data;
+  } catch (erro) {
+    throw tratarErroAxios(erro, 'Erro ao buscar prestador');
   }
-
-  return response.json();
 }
 
 /**
@@ -145,13 +184,9 @@ export async function enviarServico(payload: EnvioServicoPayload): Promise<void>
     return;
   }
 
-  const response = await fetch(`${BASE_URL}/servicos`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    throw new Error(`Erro ao enviar serviço (status ${response.status})`);
+  try {
+    await api.post('/servicos', payload);
+  } catch (erro) {
+    throw tratarErroAxios(erro, 'Erro ao enviar serviço');
   }
 }
